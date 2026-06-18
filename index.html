@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="OT Tracker" />
+  <title>OT Tracker</title>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/recharts@2.10.0/umd/Recharts.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #0f172a; }
+    input[type=range] { accent-color: #f97316; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel" data-presets="react">
+const { useState, useEffect, useMemo } = React;
+const { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } = Recharts;
+
+
+
+
+const BASE_RATE = 48.87;
+const T1_5 = BASE_RATE * 1.5;
+const T2   = BASE_RATE * 2;
+const OT_THRESHOLD = 8.5;
+const NORMAL_HOURS = 8;
+
+function isWeekend(d) { const day = d.getDay(); return day === 0 || day === 6; }
+function getFY(d) { const m = d.getMonth()+1; return m >= 7 ? d.getFullYear()+1 : d.getFullYear(); }
+
+function calcOTPay(otH, weekend) {
+  if (weekend) return Math.min(otH,2)*T1_5 + Math.max(0,otH-2)*T2;
+  return Math.min(otH,2)*T1_5 + Math.max(0,Math.min(otH-2,2))*T2;
+}
+
+function makeVisit(a, b) {
+  const arr = new Date(new Date(a).getTime() + 15*60*1000); // +15min offset for geofence
+  const dep = new Date(b);
+  const dur = (dep - arr) / 3600000;
+  if (dur < 0.5 || dur > 20) return null;
+  const weekend = isWeekend(arr);
+  const isOT = weekend ? true : dur > OT_THRESHOLD;
+  const otH = isOT ? 4.25 : 0; // 4hrs OT + 15min handover at shift start
+  const h = arr.getHours();
+  return {
+    arrival: arr, departure: dep, dur, isOT, otH,
+    otPay: calcOTPay(otH, weekend),
+    weekend,
+    shift: weekend ? "Weekend" : (h >= 5 && h < 11 ? "Day (7–3)" : "Arvo (3–12)"),
+    month: arr.toLocaleString("en-AU", { month: "short", year: "numeric" }),
+    ym: `${arr.getFullYear()}-${String(arr.getMonth()+1).padStart(2,"0")}`,
+    fy: getFY(arr),
+  };
+}
+
+// All historical pairs up to 18 Jun 2026
+const BASE_PAIRS = [
+  ["2025-01-07T06:32:00+1100","2025-01-07T15:19:00+1100"],
+  ["2025-01-08T06:37:00+1100","2025-01-08T15:29:00+1100"],
+  ["2025-01-10T06:25:00+1100","2025-01-10T19:04:00+1100"],
+  ["2025-01-28T10:51:00+1100","2025-01-28T23:03:00+1100"],
+  ["2025-01-29T10:45:00+1100","2025-01-29T23:04:00+1100"],
+  ["2025-01-30T08:41:00+1100","2025-01-30T21:14:00+1100"],
+  ["2025-01-31T08:48:00+1100","2025-01-31T21:05:00+1100"],
+  ["2025-02-03T06:20:00+1100","2025-02-03T19:01:00+1100"],
+  ["2025-02-04T06:27:00+1100","2025-02-04T19:05:00+1100"],
+  ["2025-02-05T06:30:00+1100","2025-02-05T18:57:00+1100"],
+  ["2025-02-06T06:28:00+1100","2025-02-06T19:01:00+1100"],
+  ["2025-02-07T06:36:00+1100","2025-02-07T18:53:00+1100"],
+  ["2025-02-10T08:45:00+1100","2025-02-10T20:59:00+1100"],
+  ["2025-02-11T14:28:00+1100","2025-02-11T23:02:00+1100"],
+  ["2025-02-12T08:48:00+1100","2025-02-12T21:00:00+1100"],
+  ["2025-02-13T09:53:00+1100","2025-02-13T22:10:00+1100"],
+  ["2025-02-14T14:29:00+1100","2025-02-14T21:12:00+1100"],
+  ["2025-02-17T06:32:00+1100","2025-02-17T15:11:00+1100"],
+  ["2025-02-18T06:33:00+1100","2025-02-18T15:11:00+1100"],
+  ["2025-02-20T06:29:00+1100","2025-02-20T18:58:00+1100"],
+  ["2025-02-21T06:34:00+1100","2025-02-21T15:06:00+1100"],
+  ["2025-02-24T10:51:00+1100","2025-02-24T22:56:00+1100"],
+  ["2025-02-25T11:20:00+1100","2025-02-25T23:00:00+1100"],
+  ["2025-02-26T08:42:00+1100","2025-02-26T21:00:00+1100"],
+  ["2025-02-27T08:49:00+1100","2025-02-27T21:03:00+1100"],
+  ["2025-02-28T08:47:00+1100","2025-02-28T21:17:00+1100"],
+  ["2025-03-03T06:27:00+1100","2025-03-03T15:01:00+1100"],
+  ["2025-03-04T06:30:00+1100","2025-03-04T15:05:00+1100"],
+  ["2025-03-05T06:31:00+1100","2025-03-05T17:06:00+1100"],
+  ["2025-03-06T06:39:00+1100","2025-03-06T15:16:00+1100"],
+  ["2025-03-11T10:54:00+1100","2025-03-11T22:59:00+1100"],
+  ["2025-03-12T14:26:00+1100","2025-03-12T23:03:00+1100"],
+  ["2025-03-13T08:43:00+1100","2025-03-13T20:58:00+1100"],
+  ["2025-03-14T08:51:00+1100","2025-03-14T20:59:00+1100"],
+  ["2025-03-18T06:41:00+1100","2025-03-18T15:03:00+1100"],
+  ["2025-03-19T06:34:00+1100","2025-03-19T15:11:00+1100"],
+  ["2025-03-20T06:32:00+1100","2025-03-20T19:04:00+1100"],
+  ["2025-03-21T06:25:00+1100","2025-03-21T18:57:00+1100"],
+  ["2025-03-24T08:40:00+1100","2025-03-24T21:04:00+1100"],
+  ["2025-03-25T08:50:00+1100","2025-03-25T21:04:00+1100"],
+  ["2025-03-26T08:46:00+1100","2025-03-26T21:12:00+1100"],
+  ["2025-03-27T08:49:00+1100","2025-03-27T20:58:00+1100"],
+  ["2025-03-28T08:54:00+1100","2025-03-28T17:05:00+1100"],
+  ["2025-03-29T05:54:00+1100","2025-03-29T19:08:00+1100"],
+  ["2025-04-01T06:32:00+1100","2025-04-01T15:02:00+1100"],
+  ["2025-04-02T06:31:00+1100","2025-04-02T15:02:00+1100"],
+  ["2025-04-03T06:33:00+1100","2025-04-03T19:05:00+1100"],
+  ["2025-04-04T06:35:00+1100","2025-04-04T15:08:00+1100"],
+  ["2025-04-07T14:33:00+1000","2025-04-07T23:13:00+1000"],
+  ["2025-04-08T14:25:00+1000","2025-04-08T22:59:00+1000"],
+  ["2025-04-09T08:45:00+1000","2025-04-09T21:00:00+1000"],
+  ["2025-04-10T08:55:00+1000","2025-04-10T21:04:00+1000"],
+  ["2025-04-11T08:52:00+1000","2025-04-11T21:05:00+1000"],
+  ["2025-04-14T06:34:00+1000","2025-04-14T18:58:00+1000"],
+  ["2025-04-15T06:38:00+1000","2025-04-15T15:22:00+1000"],
+  ["2025-04-16T06:33:00+1000","2025-04-16T18:59:00+1000"],
+  ["2025-04-17T06:33:00+1000","2025-04-17T15:11:00+1000"],
+  ["2025-04-28T06:35:00+1000","2025-04-28T15:08:00+1000"],
+  ["2025-04-29T06:39:00+1000","2025-04-29T15:09:00+1000"],
+  ["2025-04-30T06:28:00+1000","2025-04-30T15:07:00+1000"],
+  ["2025-05-01T06:40:00+1000","2025-05-01T14:59:00+1000"],
+  ["2025-05-02T06:43:00+1000","2025-05-02T19:09:00+1000"],
+  ["2025-05-05T08:47:00+1000","2025-05-05T21:04:00+1000"],
+  ["2025-05-06T08:47:00+1000","2025-05-06T20:58:00+1000"],
+  ["2025-05-07T14:30:00+1000","2025-05-07T23:02:00+1000"],
+  ["2025-05-08T08:49:00+1000","2025-05-08T21:00:00+1000"],
+  ["2025-05-09T14:35:00+1000","2025-05-09T20:27:00+1000"],
+  ["2025-05-12T06:36:00+1000","2025-05-12T15:05:00+1000"],
+  ["2025-05-13T06:36:00+1000","2025-05-13T15:01:00+1000"],
+  ["2025-05-14T06:41:00+1000","2025-05-14T18:57:00+1000"],
+  ["2025-05-15T06:38:00+1000","2025-05-15T15:25:00+1000"],
+  ["2025-05-16T06:28:00+1000","2025-05-16T18:58:00+1000"],
+  ["2025-05-19T14:30:00+1000","2025-05-19T23:00:00+1000"],
+  ["2025-05-20T14:37:00+1000","2025-05-20T22:56:00+1000"],
+  ["2025-05-21T08:47:00+1000","2025-05-21T20:55:00+1000"],
+  ["2025-05-22T08:47:00+1000","2025-05-22T20:58:00+1000"],
+  ["2025-05-23T06:46:00+1000","2025-05-23T15:02:00+1000"],
+  ["2025-05-27T06:32:00+1000","2025-05-27T15:18:00+1000"],
+  ["2025-05-28T06:32:00+1000","2025-05-28T15:07:00+1000"],
+  ["2025-05-29T06:37:00+1000","2025-05-29T18:56:00+1000"],
+  ["2025-05-30T06:34:00+1000","2025-05-30T19:00:00+1000"],
+  ["2025-06-02T14:26:00+1000","2025-06-02T22:55:00+1000"],
+  ["2025-06-03T14:14:00+1000","2025-06-03T23:03:00+1000"],
+  ["2025-06-04T08:51:00+1000","2025-06-04T21:02:00+1000"],
+  ["2025-06-05T08:54:00+1000","2025-06-05T21:10:00+1000"],
+  ["2025-06-11T06:31:00+1000","2025-06-11T15:15:00+1000"],
+  ["2025-06-12T06:36:00+1000","2025-06-12T15:17:00+1000"],
+  ["2025-06-13T06:32:00+1000","2025-06-13T15:39:00+1000"],
+  ["2025-06-17T10:52:00+1000","2025-06-17T23:12:00+1000"],
+  ["2025-06-18T09:45:00+1000","2025-06-18T22:06:00+1000"],
+  ["2025-06-19T08:55:00+1000","2025-06-19T21:06:00+1000"],
+  ["2025-06-20T14:31:00+1000","2025-06-20T21:36:00+1000"],
+  ["2025-06-23T06:29:00+1000","2025-06-23T19:00:00+1000"],
+  ["2025-06-24T06:37:00+1000","2025-06-24T19:00:00+1000"],
+  ["2025-06-25T06:36:00+1000","2025-06-25T15:10:00+1000"],
+  ["2025-06-26T06:39:00+1000","2025-06-26T15:13:00+1000"],
+  ["2025-06-27T06:42:00+1000","2025-06-27T14:58:00+1000"],
+  ["2025-06-30T08:48:00+1000","2025-06-30T20:56:00+1000"],
+  ["2025-07-01T08:54:00+1000","2025-07-01T21:01:00+1000"],
+  ["2025-07-02T14:24:00+1000","2025-07-02T22:58:00+1000"],
+  ["2025-07-03T08:52:00+1000","2025-07-03T20:56:00+1000"],
+  ["2025-07-04T08:47:00+1000","2025-07-04T21:00:00+1000"],
+  ["2025-07-07T06:39:00+1000","2025-07-07T15:10:00+1000"],
+  ["2025-07-08T06:26:00+1000","2025-07-08T14:58:00+1000"],
+  ["2025-07-09T06:28:00+1000","2025-07-09T15:05:00+1000"],
+  ["2025-07-10T06:35:00+1000","2025-07-10T15:08:00+1000"],
+  ["2025-07-11T06:37:00+1000","2025-07-11T15:00:00+1000"],
+  ["2025-07-14T12:51:00+1000","2025-07-14T22:59:00+1000"],
+  ["2025-07-15T14:34:00+1000","2025-07-15T23:01:00+1000"],
+  ["2025-07-16T14:22:00+1000","2025-07-16T23:03:00+1000"],
+  ["2025-07-17T14:36:00+1000","2025-07-17T23:01:00+1000"],
+  ["2025-07-18T14:34:00+1000","2025-07-18T21:13:00+1000"],
+  ["2025-07-23T06:22:00+1000","2025-07-23T15:04:00+1000"],
+  ["2025-07-24T06:44:00+1000","2025-07-24T15:12:00+1000"],
+  ["2025-07-28T14:30:00+1000","2025-07-28T23:00:00+1000"],
+  ["2025-07-29T14:27:00+1000","2025-07-29T22:57:00+1000"],
+  ["2025-07-30T08:50:00+1000","2025-07-30T20:57:00+1000"],
+  ["2025-07-31T14:26:00+1000","2025-07-31T22:59:00+1000"],
+  ["2025-08-01T08:51:00+1000","2025-08-01T20:59:00+1000"],
+  ["2025-08-03T12:52:00+1000","2025-08-03T17:00:00+1000"],
+  ["2025-08-04T06:31:00+1000","2025-08-04T14:59:00+1000"],
+  ["2025-08-05T06:36:00+1000","2025-08-05T15:25:00+1000"],
+  ["2025-08-06T06:38:00+1000","2025-08-06T18:58:00+1000"],
+  ["2025-08-12T14:36:00+1000","2025-08-12T22:59:00+1000"],
+  ["2025-08-13T14:38:00+1000","2025-08-13T23:06:00+1000"],
+  ["2025-08-14T14:40:00+1000","2025-08-14T22:57:00+1000"],
+  ["2025-08-15T14:33:00+1000","2025-08-15T19:04:00+1000"],
+  ["2025-08-18T07:16:00+1000","2025-08-18T19:19:00+1000"],
+  ["2025-08-19T06:37:00+1000","2025-08-19T15:06:00+1000"],
+  ["2025-08-20T06:22:00+1000","2025-08-20T15:08:00+1000"],
+  ["2025-08-21T06:34:00+1000","2025-08-21T15:00:00+1000"],
+  ["2025-08-22T06:31:00+1000","2025-08-22T15:02:00+1000"],
+  ["2025-08-25T14:35:00+1000","2025-08-25T23:05:00+1000"],
+  ["2025-08-26T11:28:00+1000","2025-08-26T23:07:00+1000"],
+  ["2025-08-27T10:55:00+1000","2025-08-27T23:01:00+1000"],
+  ["2025-08-28T14:33:00+1000","2025-08-28T22:58:00+1000"],
+  ["2025-08-29T14:34:00+1000","2025-08-29T20:57:00+1000"],
+  ["2025-09-01T06:29:00+1000","2025-09-01T15:07:00+1000"],
+  ["2025-09-02T06:51:00+1000","2025-09-02T15:08:00+1000"],
+  ["2025-09-03T06:30:00+1000","2025-09-03T14:56:00+1000"],
+  ["2025-09-04T06:32:00+1000","2025-09-04T15:29:00+1000"],
+  ["2025-09-05T06:35:00+1000","2025-09-05T14:05:00+1000"],
+  ["2025-09-08T14:31:00+1000","2025-09-08T22:59:00+1000"],
+  ["2025-09-09T14:41:00+1000","2025-09-09T22:59:00+1000"],
+  ["2025-09-10T14:30:00+1000","2025-09-10T23:00:00+1000"],
+  ["2025-09-11T14:30:00+1000","2025-09-11T23:08:00+1000"],
+  ["2025-09-12T14:32:00+1000","2025-09-12T21:11:00+1000"],
+  ["2025-09-15T06:35:00+1000","2025-09-15T15:16:00+1000"],
+  ["2025-09-16T06:38:00+1000","2025-09-16T15:17:00+1000"],
+  ["2025-09-17T06:35:00+1000","2025-09-17T15:10:00+1000"],
+  ["2025-09-18T06:28:00+1000","2025-09-18T19:01:00+1000"],
+  ["2025-09-19T06:27:00+1000","2025-09-19T15:04:00+1000"],
+  ["2025-09-22T08:43:00+1000","2025-09-22T20:58:00+1000"],
+  ["2025-09-23T14:27:00+1000","2025-09-23T23:08:00+1000"],
+  ["2025-09-24T14:33:00+1000","2025-09-24T23:05:00+1000"],
+  ["2025-09-30T06:41:00+1000","2025-09-30T15:19:00+1000"],
+  ["2025-10-01T06:31:00+1000","2025-10-01T15:09:00+1000"],
+  ["2025-10-02T06:27:00+1000","2025-10-02T18:59:00+1000"],
+  ["2025-10-09T08:49:00+1100","2025-10-09T21:13:00+1100"],
+  ["2025-10-10T14:18:00+1100","2025-10-10T21:45:00+1100"],
+  ["2025-10-13T06:35:00+1100","2025-10-13T18:56:00+1100"],
+  ["2025-10-14T06:41:00+1100","2025-10-14T14:20:00+1100"],
+  ["2025-10-15T06:30:00+1100","2025-10-15T19:01:00+1100"],
+  ["2025-10-16T06:23:00+1100","2025-10-16T18:56:00+1100"],
+  ["2025-10-17T06:29:00+1100","2025-10-17T19:10:00+1100"],
+  ["2025-10-21T14:43:00+1100","2025-10-21T23:00:00+1100"],
+  ["2025-10-22T08:24:00+1100","2025-10-22T21:00:00+1100"],
+  ["2025-10-23T08:45:00+1100","2025-10-23T21:02:00+1100"],
+  ["2025-10-24T08:46:00+1100","2025-10-24T20:59:00+1100"],
+  ["2025-10-29T06:28:00+1100","2025-10-29T15:22:00+1100"],
+  ["2025-10-30T06:32:00+1100","2025-10-30T15:07:00+1100"],
+  ["2025-10-31T06:25:00+1100","2025-10-31T15:19:00+1100"],
+  ["2025-11-03T09:49:00+1100","2025-11-03T21:56:00+1100"],
+  ["2025-11-04T14:35:00+1100","2025-11-04T23:00:00+1100"],
+  ["2025-11-05T09:59:00+1100","2025-11-05T21:58:00+1100"],
+  ["2025-11-11T06:31:00+1100","2025-11-11T15:08:00+1100"],
+  ["2025-11-12T06:31:00+1100","2025-11-12T12:20:00+1100"],
+  ["2025-11-13T06:35:00+1100","2025-11-13T15:10:00+1100"],
+  ["2025-11-14T06:36:00+1100","2025-11-14T15:21:00+1100"],
+  ["2025-11-17T14:33:00+1100","2025-11-17T23:01:00+1100"],
+  ["2025-11-18T14:30:00+1100","2025-11-18T22:59:00+1100"],
+  ["2025-11-19T14:33:00+1100","2025-11-19T22:59:00+1100"],
+  ["2025-11-21T08:51:00+1100","2025-11-21T21:07:00+1100"],
+  ["2025-11-24T06:39:00+1100","2025-11-24T18:59:00+1100"],
+  ["2025-11-25T06:29:00+1100","2025-11-25T15:10:00+1100"],
+  ["2025-11-26T06:35:00+1100","2025-11-26T15:03:00+1100"],
+  ["2025-11-27T06:38:00+1100","2025-11-27T15:04:00+1100"],
+  ["2025-11-28T06:32:00+1100","2025-11-28T18:57:00+1100"],
+  ["2025-12-01T14:33:00+1100","2025-12-01T23:06:00+1100"],
+  ["2025-12-02T14:30:00+1100","2025-12-02T23:00:00+1100"],
+  ["2025-12-04T14:33:00+1100","2025-12-04T23:03:00+1100"],
+  ["2025-12-05T14:25:00+1100","2025-12-05T21:17:00+1100"],
+  ["2025-12-08T06:35:00+1100","2025-12-08T19:12:00+1100"],
+  ["2025-12-09T06:31:00+1100","2025-12-09T18:58:00+1100"],
+  ["2025-12-10T06:33:00+1100","2025-12-10T14:30:00+1100"],
+  ["2025-12-11T06:31:00+1100","2025-12-11T15:25:00+1100"],
+  ["2025-12-12T06:34:00+1100","2025-12-12T18:59:00+1100"],
+  ["2025-12-16T14:26:00+1100","2025-12-16T23:03:00+1100"],
+  ["2025-12-17T14:28:00+1100","2025-12-17T22:56:00+1100"],
+  ["2025-12-18T08:51:00+1100","2025-12-18T21:03:00+1100"],
+  ["2025-12-19T14:36:00+1100","2025-12-19T22:05:00+1100"],
+  ["2025-12-22T06:30:00+1100","2025-12-22T18:56:00+1100"],
+  ["2025-12-23T06:33:00+1100","2025-12-23T18:57:00+1100"],
+  ["2025-12-24T06:33:00+1100","2025-12-24T13:18:00+1100"],
+  ["2026-01-07T06:34:00+1100","2026-01-07T15:03:00+1100"],
+  ["2026-01-08T06:30:00+1100","2026-01-08T15:01:00+1100"],
+  ["2026-01-12T12:56:00+1100","2026-01-12T23:00:00+1100"],
+  ["2026-01-13T09:02:00+1100","2026-01-13T21:04:00+1100"],
+  ["2026-01-14T14:31:00+1100","2026-01-14T23:00:00+1100"],
+  ["2026-01-15T14:28:00+1100","2026-01-15T22:56:00+1100"],
+  ["2026-01-16T14:26:00+1100","2026-01-16T21:04:00+1100"],
+  ["2026-01-19T06:33:00+1100","2026-01-19T15:22:00+1100"],
+  ["2026-01-20T06:32:00+1100","2026-01-20T15:01:00+1100"],
+  ["2026-01-28T14:31:00+1100","2026-01-28T22:58:00+1100"],
+  ["2026-01-29T14:29:00+1100","2026-01-29T23:01:00+1100"],
+  ["2026-01-30T08:46:00+1100","2026-01-30T21:00:00+1100"],
+  ["2026-02-05T06:27:00+1100","2026-02-05T19:03:00+1100"],
+  ["2026-02-06T06:32:00+1100","2026-02-06T18:59:00+1100"],
+  ["2026-02-09T08:45:00+1100","2026-02-09T21:01:00+1100"],
+  ["2026-02-10T14:33:00+1100","2026-02-10T22:58:00+1100"],
+  ["2026-02-11T14:25:00+1100","2026-02-11T22:59:00+1100"],
+  ["2026-02-12T08:44:00+1100","2026-02-12T21:02:00+1100"],
+  ["2026-02-13T08:48:00+1100","2026-02-13T21:03:00+1100"],
+  ["2026-02-16T06:28:00+1100","2026-02-16T15:14:00+1100"],
+  ["2026-02-17T06:32:00+1100","2026-02-17T15:27:00+1100"],
+  ["2026-02-18T04:57:00+1100","2026-02-18T15:36:00+1100"],
+  ["2026-02-19T06:36:00+1100","2026-02-19T19:03:00+1100"],
+  ["2026-02-20T04:52:00+1100","2026-02-20T15:24:00+1100"],
+  ["2026-02-23T08:50:00+1100","2026-02-23T21:00:00+1100"],
+  ["2026-02-24T08:45:00+1100","2026-02-24T20:59:00+1100"],
+  ["2026-02-25T14:27:00+1100","2026-02-25T23:00:00+1100"],
+  ["2026-02-26T08:51:00+1100","2026-02-26T21:01:00+1100"],
+  ["2026-02-27T14:33:00+1100","2026-02-27T22:55:00+1100"],
+  ["2026-03-02T06:30:00+1100","2026-03-02T13:56:00+1100"],
+  ["2026-03-03T06:30:00+1100","2026-03-03T18:56:00+1100"],
+  ["2026-03-04T06:37:00+1100","2026-03-04T15:12:00+1100"],
+  ["2026-03-05T05:25:00+1100","2026-03-05T15:28:00+1100"],
+  ["2026-03-06T06:31:00+1100","2026-03-06T18:55:00+1100"],
+  ["2026-03-08T11:43:00+1100","2026-03-08T19:06:00+1100"],
+  ["2026-03-09T14:27:00+1100","2026-03-09T22:57:00+1100"],
+  ["2026-03-10T14:05:00+1100","2026-03-10T22:58:00+1100"],
+  ["2026-03-11T08:50:00+1100","2026-03-11T20:58:00+1100"],
+  ["2026-03-12T14:33:00+1100","2026-03-12T22:57:00+1100"],
+  ["2026-03-13T14:26:00+1100","2026-03-13T21:47:00+1100"],
+  ["2026-03-16T06:38:00+1100","2026-03-16T18:58:00+1100"],
+  ["2026-03-17T06:30:00+1100","2026-03-17T15:12:00+1100"],
+  ["2026-03-19T06:34:00+1100","2026-03-19T15:10:00+1100"],
+  ["2026-03-20T06:33:00+1100","2026-03-20T18:58:00+1100"],
+  ["2026-04-01T06:31:00+1100","2026-04-01T18:57:00+1100"],
+  ["2026-04-02T04:47:00+1100","2026-04-02T10:54:00+1100"],
+  ["2026-04-07T14:25:00+1000","2026-04-07T22:30:00+1000"],
+  ["2026-04-08T08:49:00+1000","2026-04-08T20:56:00+1000"],
+  ["2026-04-09T14:29:00+1000","2026-04-09T19:11:00+1000"],
+  ["2026-04-15T06:39:00+1000","2026-04-15T18:57:00+1000"],
+  ["2026-04-16T06:35:00+1000","2026-04-16T19:04:00+1000"],
+  ["2026-04-17T06:43:00+1000","2026-04-17T18:58:00+1000"],
+  ["2026-04-19T12:52:00+1000","2026-04-19T19:01:00+1000"],
+  ["2026-04-27T06:26:00+1000","2026-04-27T18:58:00+1000"],
+  ["2026-04-28T06:37:00+1000","2026-04-28T15:02:00+1000"],
+  ["2026-04-29T06:31:00+1000","2026-04-29T18:55:00+1000"],
+  ["2026-04-30T06:32:00+1000","2026-04-30T15:21:00+1000"],
+  ["2026-05-01T06:36:00+1000","2026-05-01T18:58:00+1000"],
+  ["2026-05-03T13:50:00+1000","2026-05-03T19:09:00+1000"],
+  ["2026-05-04T09:23:00+1000","2026-05-04T21:31:00+1000"],
+  ["2026-05-05T14:25:00+1000","2026-05-05T23:01:00+1000"],
+  ["2026-05-06T08:52:00+1000","2026-05-06T21:02:00+1000"],
+  ["2026-05-07T12:49:00+1000","2026-05-07T21:04:00+1000"],
+  ["2026-05-08T14:10:00+1000","2026-05-08T20:57:00+1000"],
+  ["2026-05-11T06:30:00+1000","2026-05-11T18:55:00+1000"],
+  ["2026-05-12T06:31:00+1000","2026-05-12T15:15:00+1000"],
+  ["2026-05-13T05:59:00+1000","2026-05-13T17:55:00+1000"],
+  ["2026-05-14T06:26:00+1000","2026-05-14T15:12:00+1000"],
+  ["2026-05-15T06:39:00+1000","2026-05-15T19:01:00+1000"],
+  ["2026-05-18T08:43:00+1000","2026-05-18T20:56:00+1000"],
+  ["2026-05-19T08:41:00+1000","2026-05-19T20:59:00+1000"],
+  ["2026-05-20T14:34:00+1000","2026-05-20T22:57:00+1000"],
+  ["2026-05-21T08:48:00+1000","2026-05-21T21:05:00+1000"],
+  ["2026-05-25T06:29:00+1000","2026-05-25T18:55:00+1000"],
+  ["2026-05-26T06:35:00+1000","2026-05-26T15:04:00+1000"],
+  ["2026-05-27T06:26:00+1000","2026-05-27T15:08:00+1000"],
+  ["2026-05-28T06:30:00+1000","2026-05-28T18:59:00+1000"],
+  ["2026-05-29T06:31:00+1000","2026-05-29T15:01:00+1000"],
+  ["2026-06-01T12:23:00+1000","2026-06-01T22:58:00+1000"],
+  ["2026-06-02T14:27:00+1000","2026-06-02T20:56:00+1000"],
+  ["2026-06-03T08:53:00+1000","2026-06-03T20:57:00+1000"],
+  ["2026-06-09T06:48:00+1000","2026-06-09T14:56:00+1000"],
+  ["2026-06-10T06:32:00+1000","2026-06-10T15:03:00+1000"],
+  ["2026-06-11T06:37:00+1000","2026-06-11T18:56:00+1000"],
+  ["2026-06-12T06:32:00+1000","2026-06-12T18:59:00+1000"],
+  ["2026-06-15T08:46:00+1000","2026-06-15T13:28:00+1000"],
+  ["2026-06-15T15:13:00+1000","2026-06-15T21:05:00+1000"],
+  ["2026-06-16T14:28:00+1000","2026-06-16T22:58:00+1000"],
+  ["2026-06-17T08:45:00+1000","2026-06-17T21:00:00+1000"],
+];
+
+function fmt(h) { return `${Math.floor(h)}h ${Math.round((h%1)*60)}m`; }
+function fmtDate(d) { return d.toLocaleDateString("en-AU",{day:"numeric",month:"short",year:"numeric"}); }
+function byMonth(visits) {
+  const m = {};
+  visits.forEach(v => {
+    if (!m[v.ym]) m[v.ym] = { label:v.month, ym:v.ym, otPay:0, otH:0 };
+    m[v.ym].otPay += v.otPay;
+    m[v.ym].otH += v.otH;
+  });
+  return Object.values(m).sort((a,b)=>a.ym.localeCompare(b.ym));
+}
+
+// Use Anthropic API to fetch new calendar events since a date
+async function fetchNewShiftsFromCalendar(sinceISO) {
+  const prompt = `You have access to the user's iOS Calendar. Search for calendar events with titles containing "entered work" or "exited work" (or "You entered work" / "You exited work") from ${sinceISO} to today. 
+
+Return ONLY a JSON array of [arrival_iso, departure_iso] pairs where each pair is an enter/exit match. Pair each "entered" event with the next "exited" event. Use the event start_time values as ISO strings. Skip pairs where duration is under 30 minutes or over 20 hours.
+
+Return format (no explanation, just the array):
+[["2026-06-20T06:30:00+1000","2026-06-20T15:00:00+1000"],...]
+
+If no new shifts found, return: []`;
+
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "claude-sonnet-4-6",
+      max_tokens: 2000,
+      system: "You are a calendar data extraction tool. When asked to find calendar events, use the get_calendar_events tool and return ONLY the requested JSON with no explanation.",
+      messages: [{ role: "user", content: prompt }],
+    }),
+  });
+  const data = await res.json();
+  if (data.error) throw new Error(data.error.message);
+  const text = (data.content||[]).filter(b=>b.type==="text").map(b=>b.text).join("");
+  const match = text.match(/\[[\s\S]*\]/);
+  if (!match) return [];
+  return JSON.parse(match[0]);
+}
+
+function App() {
+  const [view, setView] = useState("dashboard");
+  const [filter, setFilter] = useState("2026");
+  const [extraPairs, setExtraPairs] = useState([]);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState("");
+  const [lastSync, setLastSync] = useState("18 Jun 2026");
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const saved = await window.storage.get("ot_extra_pairs");
+        if (saved?.value) setExtraPairs(JSON.parse(saved.value));
+        const ls = await window.storage.get("ot_last_sync");
+        if (ls?.value) setLastSync(ls.value);
+      } catch {}
+    })();
+  }, []);
+
+  const allVisits = useMemo(() => [
+    ...BASE_PAIRS.map(([a,b])=>makeVisit(a,b)).filter(Boolean),
+    ...extraPairs.map(([a,b])=>makeVisit(a,b)).filter(Boolean),
+  ], [extraPairs]);
+
+  // Latest shift date we have
+  const latestDate = useMemo(() => {
+    if (!allVisits.length) return new Date("2026-06-17");
+    return allVisits.reduce((max,v) => v.arrival > max ? v.arrival : max, allVisits[0].arrival);
+  }, [allVisits]);
+
+  const handleRefresh = async () => {
+    setSyncing(true);
+    setSyncMsg("");
+    try {
+      const sinceISO = latestDate.toISOString().slice(0,10);
+      const newPairs = await fetchNewShiftsFromCalendar(sinceISO);
+      if (!newPairs.length) {
+        setSyncMsg("✓ Already up to date");
+      } else {
+        const combined = [...extraPairs, ...newPairs];
+        setExtraPairs(combined);
+        const today = new Date().toLocaleDateString("en-AU",{day:"numeric",month:"short",year:"numeric"});
+        setLastSync(today);
+        await window.storage.set("ot_extra_pairs", JSON.stringify(combined));
+        await window.storage.set("ot_last_sync", today);
+        setSyncMsg(`✓ Added ${newPairs.length} new shift${newPairs.length!==1?"s":""}`);
+      }
+    } catch(e) {
+      setSyncMsg(`⚠ ${e.message}`);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const FYS = [...new Set(allVisits.map(v=>v.fy))].sort();
+  const filtered = filter==="all" ? allVisits : allVisits.filter(v=>v.fy===parseInt(filter));
+  const totalOTPay = filtered.reduce((s,v)=>s+v.otPay,0);
+  const totalOTH   = filtered.reduce((s,v)=>s+v.otH,0);
+  const totalH     = filtered.reduce((s,v)=>s+v.dur,0);
+  const otCount    = filtered.filter(v=>v.isOT).length;
+  const wkndCount  = filtered.filter(v=>v.weekend).length;
+  const longestShift = filtered.reduce((max,v)=>v.dur>max?v.dur:max,0);
+  const months     = byMonth(filtered);
+  const bestMonth  = months.reduce((b,m)=>m.otPay>b.otPay?m:b,{label:"-",otPay:0});
+  const recent     = [...filtered].reverse();
+
+  return (
+    <div style={s.page}>
+      <div style={s.header}>
+        <div style={s.hl}><span>⏱</span><span style={s.logo}>OT Tracker</span></div>
+        <div style={s.hr}>
+          <button style={s.tab(view==="dashboard")} onClick={()=>setView("dashboard")}>Dashboard</button>
+          <button style={s.tab(view==="history")} onClick={()=>setView("history")}>History</button>
+          <button style={s.refreshBtn} onClick={handleRefresh} disabled={syncing} title="Sync new shifts from calendar">
+            {syncing ? "…" : "↻"}
+          </button>
+        </div>
+      </div>
+
+      {(syncMsg) && (
+        <div style={{...s.syncBanner, color: syncMsg.startsWith("⚠") ? "#fca5a5" : "#34d399"}}>
+          {syncMsg} · Last sync: {lastSync} · {allVisits.length} shifts total
+        </div>
+      )}
+
+      <div style={s.filterRow}>
+        {[["all","All time"], ...FYS.map(f=>[String(f),`FY ${f-1}–${String(f).slice(2)}`])].map(([f,label])=>(
+          <button key={f} style={s.filterBtn(filter===f)} onClick={()=>setFilter(f)}>{label}</button>
+        ))}
+        <span style={s.filterCount}>{filtered.length} shifts</span>
+      </div>
+
+      {view==="dashboard" && (
+        <div style={s.content}>
+          <div style={s.grid}>
+            <Card label="OT pay earned"   value={`$${totalOTPay.toFixed(2)}`} accent="#10b981" />
+            <Card label="Total OT hours"  value={fmt(totalOTH)}               accent="#f97316" />
+            <Card label="OT shifts"       value={`${otCount}`}                accent="#6366f1" />
+            <Card label="Weekend shifts"  value={`${wkndCount}`}              accent="#ec4899" />
+            <Card label="Longest shift"   value={fmt(longestShift)}           accent="#0ea5e9" />
+            <Card label="Best OT month"   value={bestMonth.label}             accent="#a855f7" />
+          </div>
+
+          <div style={s.rateCard}>
+            <div style={s.rateTitle}>Pay rates</div>
+            <div style={s.rateGrid}>
+              <RateItem label="Base/hr"                     val={`$${BASE_RATE.toFixed(2)}`} />
+              <RateItem label="Weekday OT 1st 2hrs (1.5×)"  val={`$${T1_5.toFixed(2)}`}    color="#fb923c" />
+              <RateItem label="Weekday OT after 2hrs (2×)"  val={`$${T2.toFixed(2)}`}      color="#f97316" />
+              <RateItem label="Weekend 1st 2hrs (1.5×)"     val={`$${T1_5.toFixed(2)}`}    color="#f472b6" />
+              <RateItem label="Weekend after 2hrs (2×)"     val={`$${T2.toFixed(2)}`}      color="#ec4899" />
+            </div>
+          </div>
+
+          {months.length > 0 && (
+            <div style={s.chart}>
+              <div style={s.chartLabel}>OT pay by month</div>
+              <ResponsiveContainer width="100%" height={160}>
+                <BarChart data={months}>
+                  <XAxis dataKey="label" tick={{fontSize:10,fill:"#64748b"}} axisLine={false} tickLine={false} />
+                  <YAxis tick={{fontSize:10,fill:"#64748b"}} axisLine={false} tickLine={false} width={48} tickFormatter={v=>`$${Math.round(v/100)*100}`} />
+                  <Tooltip contentStyle={{background:"#1e293b",border:"none",borderRadius:8,fontSize:12}} formatter={v=>[`$${v.toFixed(2)}`,"OT Pay"]} />
+                  <Bar dataKey="otPay" fill="#f97316" radius={[4,4,0,0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+
+          <div style={s.secTitle}>Recent shifts</div>
+          {recent.slice(0,5).map((v,i)=><ShiftRow key={i} v={v} />)}
+        </div>
+      )}
+
+      {view==="history" && (
+        <div style={s.content}>
+          <div style={s.secTitle}>All shifts ({filtered.length})</div>
+          {recent.map((v,i)=><ShiftRow key={i} v={v} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Card({label,value,accent}) {
+  return (
+    <div style={s.card}>
+      <div style={{...s.accent,background:accent}} />
+      <div style={s.cardVal}>{value}</div>
+      <div style={s.cardLabel}>{label}</div>
+    </div>
+  );
+}
+function RateItem({label,val,color}) {
+  return (
+    <div style={s.rateItem}>
+      <span style={{...s.rateVal,color:color||"#f1f5f9"}}>{val}</span>
+      <span style={s.rateLbl}>{label}</span>
+    </div>
+  );
+}
+function ShiftRow({v}) {
+  const t15=Math.min(v.otH,2), t2=Math.max(0,v.otH-2);
+  const bc = v.weekend?"#ec4899":v.isOT?"#f97316":"transparent";
+  return (
+    <div style={{...s.row,borderLeft:`3px solid ${bc}`}}>
+      <div>
+        <div style={s.rowDate}>{fmtDate(v.arrival)}</div>
+        <div style={s.rowMeta}>{v.shift} · {v.arrival.toLocaleTimeString("en-AU",{hour:"2-digit",minute:"2-digit"})} – {v.departure.toLocaleTimeString("en-AU",{hour:"2-digit",minute:"2-digit"})}</div>
+        {v.isOT && (
+          <div style={s.tags}>
+            {t15>0 && <span style={v.weekend?s.tw15:s.t15}>{fmt(t15)} @ 1.5×</span>}
+            {t2>0  && <span style={v.weekend?s.tw2:s.t2}>{fmt(t2)} @ 2×</span>}
+          </div>
+        )}
+      </div>
+      <div style={{textAlign:"right"}}>
+        <div style={s.rowDur}>{fmt(v.dur)}</div>
+        {v.isOT && <div style={{...s.otPay,color:v.weekend?"#f472b6":"#10b981"}}>+${v.otPay.toFixed(2)}</div>}
+      </div>
+    </div>
+  );
+}
+
+const s = {
+  page:       {minHeight:"100vh",background:"#0f172a",color:"#f1f5f9",fontFamily:"'Inter',system-ui,sans-serif",paddingBottom:40},
+  header:     {display:"flex",alignItems:"center",justifyContent:"space-between",padding:"14px 16px",borderBottom:"1px solid #1e293b",position:"sticky",top:0,background:"#0f172a",zIndex:10},
+  hl:         {display:"flex",alignItems:"center",gap:8},
+  hr:         {display:"flex",alignItems:"center",gap:6},
+  logo:       {fontSize:18,fontWeight:700,color:"#f97316"},
+  tab:        a=>({background:a?"#1e293b":"transparent",border:"none",color:a?"#f97316":"#64748b",borderRadius:6,padding:"5px 10px",fontSize:12,fontWeight:a?600:400,cursor:"pointer"}),
+  refreshBtn: {background:"#1e293b",border:"none",color:"#94a3b8",borderRadius:6,padding:"5px 10px",fontSize:15,cursor:"pointer"},
+  syncBanner: {padding:"8px 16px",fontSize:12,borderBottom:"1px solid #1e293b",background:"#0f2820"},
+  filterRow:  {display:"flex",alignItems:"center",gap:6,padding:"10px 16px",borderBottom:"1px solid #1e293b",flexWrap:"wrap"},
+  filterBtn:  a=>({background:a?"#1e293b":"transparent",border:`1px solid ${a?"#f97316":"#334155"}`,color:a?"#f97316":"#64748b",borderRadius:6,padding:"4px 10px",fontSize:11,cursor:"pointer"}),
+  filterCount:{fontSize:11,color:"#64748b",marginLeft:"auto"},
+  content:    {maxWidth:600,margin:"0 auto",padding:"16px"},
+  grid:       {display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10},
+  card:       {background:"#1e293b",borderRadius:10,padding:14,position:"relative",overflow:"hidden"},
+  accent:     {position:"absolute",top:0,left:0,width:"100%",height:3,borderRadius:"10px 10px 0 0"},
+  cardVal:    {fontSize:20,fontWeight:700,marginTop:6,letterSpacing:"-0.5px"},
+  cardLabel:  {fontSize:10,color:"#64748b",marginTop:3,textTransform:"uppercase",letterSpacing:"0.5px"},
+  rateCard:   {background:"#1e293b",borderRadius:10,padding:"12px 14px",marginBottom:10},
+  rateTitle:  {fontSize:11,fontWeight:600,color:"#64748b",marginBottom:8,textTransform:"uppercase",letterSpacing:"0.5px"},
+  rateGrid:   {display:"grid",gridTemplateColumns:"1fr 1fr",gap:6},
+  rateItem:   {display:"flex",flexDirection:"column"},
+  rateVal:    {fontSize:13,fontWeight:700},
+  rateLbl:    {fontSize:10,color:"#64748b",marginTop:1},
+  chart:      {background:"#1e293b",borderRadius:10,padding:14,marginBottom:16},
+  chartLabel: {fontSize:11,fontWeight:600,color:"#64748b",marginBottom:10,textTransform:"uppercase",letterSpacing:"0.5px"},
+  secTitle:   {fontSize:11,fontWeight:600,color:"#64748b",textTransform:"uppercase",letterSpacing:"0.8px",marginBottom:8},
+  row:        {display:"flex",justifyContent:"space-between",alignItems:"flex-start",background:"#1e293b",borderRadius:8,padding:"11px 13px",marginBottom:7},
+  rowDate:    {fontSize:13,fontWeight:600},
+  rowMeta:    {fontSize:11,color:"#64748b",marginTop:2},
+  tags:       {display:"flex",gap:5,marginTop:4},
+  t15:        {fontSize:10,background:"#431407",color:"#fb923c",borderRadius:4,padding:"2px 5px"},
+  t2:         {fontSize:10,background:"#431407",color:"#f97316",borderRadius:4,padding:"2px 5px",fontWeight:700},
+  tw15:       {fontSize:10,background:"#4a0d2e",color:"#f472b6",borderRadius:4,padding:"2px 5px"},
+  tw2:        {fontSize:10,background:"#4a0d2e",color:"#ec4899",borderRadius:4,padding:"2px 5px",fontWeight:700},
+  rowDur:     {fontSize:13,fontWeight:600},
+  otPay:      {fontSize:12,fontWeight:700,marginTop:2},
+};
+
+
+ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));  </script>
+</body>
+</html>
